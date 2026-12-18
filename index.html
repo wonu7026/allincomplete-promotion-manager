@@ -134,6 +134,7 @@ body.sidebar-collapsed .main{margin-left:0;width:100%;max-width:none}
 @media(max-width:740px){.shipping-grid{min-width:790px}.shipping-grid thead th,.shipping-grid tbody td{padding:11px 9px}.shipping-grid-wrap{border-radius:9px}.shipping-grid-counts{gap:5px}.shipping-grid-counts span{padding:5px 8px}}
 
 </style>
+<script type="module" src="./firebase-sync.js"></script>
 <script>
 /* =====================================================================
    구글 시트 연결 설정
@@ -170,6 +171,7 @@ window.AIC_CONFIG = {
   'use strict';
   var API=(window.AIC_CONFIG&&window.AIC_CONFIG.API_URL||'').trim();
   var GAS=(typeof google!=='undefined'&&google.script&&google.script.run)?google.script.run:null;
+  var FB=location.hostname.endsWith('github.io');
   // 기기마다 따로 두는 설정(시트에 올리지 않음)
   var LOCAL_ONLY=['aic-browser-alert','aic_promo_sidebar_collapsed_v4','__aic_check__'];
   var CACHE='aic-sheet-cache:';
@@ -180,17 +182,17 @@ window.AIC_CONFIG = {
   var clientId=Math.random().toString(36).slice(2,9);
   var remote={},version='',pending={},timers={},inflight=0,lastError='';
 
-  function isLocal(k){return (!API&&!GAS)||LOCAL_ONLY.indexOf(k)>=0}
+  function isLocal(k){return LOCAL_ONLY.indexOf(k)>=0||(!FB&&!API&&!GAS)}
 
   /* ---------- 저장 상태 표시 ---------- */
   function setStatus(){
     var el=document.getElementById('aicSync');if(!el)return;
     el.classList.remove('saving','error','local');
-    if(!API&&!GAS){el.classList.add('local');el.textContent='이 브라우저에만 저장';el.title='구글 시트 주소가 설정되지 않아 이 브라우저에만 저장됩니다.';return}
+    if(!FB&&!API&&!GAS){el.classList.add('local');el.textContent='이 브라우저에만 저장';el.title='구글 시트 주소가 설정되지 않아 이 브라우저에만 저장됩니다.';return}
     var waiting=Object.keys(pending).length+inflight;
     if(lastError){el.classList.add('error');el.textContent='저장 실패 · 재시도 중';el.title=lastError;return}
     if(waiting){el.classList.add('saving');el.textContent='저장 중…';el.title='구글 시트에 저장하고 있어요.';return}
-    el.textContent='구글 시트 저장됨';el.title='모든 변경 내용이 구글 시트에 저장되었습니다.';
+    el.textContent=FB?'팀 데이터 저장됨':'구글 시트 저장됨';el.title=FB?'변경 내용이 팀 공용 저장소에 저장되었습니다.':'모든 변경 내용이 구글 시트에 저장되었습니다.';
   }
   window.aicSetStatus=setStatus;
 
@@ -206,7 +208,8 @@ window.AIC_CONFIG = {
       if(!(key in pending))pending[key]=value;
       schedule(key,6000);inflight--;setStatus();
     }
-    if(GAS){GAS.withSuccessHandler(success).withFailureHandler(failure).aicSave(key,value,clientId)}
+    if(FB){window.AIC_FIREBASE.save(key,value).then(success).catch(failure)}
+    else if(GAS){GAS.withSuccessHandler(success).withFailureHandler(failure).aicSave(key,value,clientId)}
     else {fetch(API,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action:'save',key:key,value:value,client:clientId})}).then(function(r){return r.json()}).then(success).catch(failure)}
   }
   function schedule(key,ms){clearTimeout(timers[key]);timers[key]=setTimeout(function(){push(key)},ms)}
@@ -225,7 +228,7 @@ window.AIC_CONFIG = {
       try{navigator.sendBeacon(API,new Blob([JSON.stringify({action:'save',key:k,value:pending[k],client:clientId})],{type:'text/plain;charset=utf-8'}))}catch(e){}
     });
   });
-  window.addEventListener('beforeunload',function(e){if((API||GAS)&&(Object.keys(pending).length||inflight)){e.preventDefault();e.returnValue=''}});
+  window.addEventListener('beforeunload',function(e){if((FB||API||GAS)&&(Object.keys(pending).length||inflight)){e.preventDefault();e.returnValue=''}});
 
   /* ---------- 삭제 확인 창 (브라우저 기본 confirm 대신) ---------- */
   window.aicConfirm=function(message,okLabel){
@@ -253,7 +256,7 @@ window.AIC_CONFIG = {
     document.body.appendChild(b);
   }
   function poll(){
-    if((!API&&!GAS)||document.hidden)return;
+    if(FB||(!API&&!GAS)||document.hidden)return;
     if(Object.keys(pending).length||inflight)return;
     function check(j){
       if(!j||!j.ok||!j.version||j.version===version)return;
@@ -275,9 +278,19 @@ window.AIC_CONFIG = {
   function run(){
     var el=document.getElementById('aicBoot');if(el)el.remove();
     window.__aicMain();setStatus();
-    if(API||GAS){setInterval(poll,45000);document.addEventListener('visibilitychange',poll)}
+    if(FB){window.aicFirebaseChanged=showRemoteBanner;}
+    else if(API||GAS){setInterval(poll,45000);document.addEventListener('visibilitychange',poll)}
   }
   function start(){
+    if(FB){
+      bootScreen('팀 공용 데이터 연결 중…','계정 확인 및 최신 업무 데이터를 불러오고 있습니다.',false);
+      var until=Date.now()+15000;
+      function connect(){
+        if(!window.AIC_FIREBASE){if(Date.now()<until){setTimeout(connect,100);return}bootScreen('연결 모듈을 불러오지 못했어요','네트워크 연결 상태를 확인하고 다시 시도해 주세요.',true);return}
+        window.AIC_FIREBASE.ready.then(function(j){remote=j.data||{};version=j.version||'';run()}).catch(function(err){bootScreen('팀 데이터 접근 권한을 확인해 주세요',String(err&&err.message||err)+' · 담당자에게 접근 권한을 요청해 주세요.',true)})
+      }
+      connect();return
+    }
     if(!API&&!GAS){run();return}
     bootScreen('구글 시트에서 불러오는 중…','연결된 Google 계정으로 데이터를 확인하고 있어요.',false);
     function success(j){
@@ -290,6 +303,10 @@ window.AIC_CONFIG = {
     if(GAS){GAS.withSuccessHandler(success).withFailureHandler(failure).aicLoad()}
     else {fetch(API+'?action=load&t='+Date.now()).then(function(r){return r.json()}).then(success).catch(failure)}
   }
+  window.aicFirebaseNeedsLogin=function(){
+    bootScreen('팀 계정으로 로그인','기존 업무 내용 보호를 위해 Google 계정 확인 후 공용 데이터를 보여줍니다.',true);
+    var b=document.querySelector('#aicBoot button');if(b){b.textContent='Google 계정으로 로그인';b.onclick=function(){b.disabled=true;b.textContent='계정 연결 중…';window.AIC_FIREBASE.signIn().catch(function(err){b.disabled=false;b.textContent='Google 계정으로 로그인';alert('로그인을 완료하지 못했습니다: '+String(err&&err.message||err))})}}
+  };
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start);else start();
 })();
 </script>
@@ -303,7 +320,7 @@ window.AIC_CONFIG = {
 <button class="navbutton" data-screen="excel">엑셀 시트 가져오기</button></nav><div style="margin:28px 12px;border-top:1px solid #3b474e"></div><div class="navcaption">TOOLS</div><nav class="nav"><button class="navbutton" data-screen="import"><svg><use href="#i-spark"></use></svg>Quick import</button></nav><div class="sidelower"><div class="tinylabel">PLATFORMS</div><button class="platform-manage-btn" id="managePlatforms">＋ 플랫폼 추가·관리</button><div id="platformLegend"></div><div class="profile"><div class="avatar">A</div><div><div class="name">ALL IN COMPLETE</div><div class="role">Brand MD Workspace</div></div></div></div></aside>
 <main class="main"><header class="top"><div class="header-left"><button aria-expanded="true" aria-label="사이드바 접기 또는 펼치기" class="sidebar-toggle" id="sidebarToggle" title="왼쪽 메뉴 접기 / 펼치기" type="button">☰</button><div class="breadcrumbs">Workspace <span style="margin:0 9px">/</span> <b id="bread">Overview</b></div></div><div class="topright"><button class="btn platform-top-button" id="managePlatformsTop">＋ 플랫폼 관리</button><span class="live" id="aicSync">불러오는 중</span><span class="userinitial">A</span></div></header><div class="mobilemenu" id="mobileNav"><button class="active" data-screen="overview">Overview</button><button data-screen="calendar">Calendar</button><button data-screen="promotions">Promotions</button><button data-screen="calculator">Calculator</button><button data-screen="tasks">Tasks</button><button data-screen="import">Quick import</button><button id="managePlatformsMobile">플랫폼 관리 ＋</button><button data-screen="shipping">예약배송</button><button data-screen="stockout">품절</button><button data-screen="samples">샘플관리</button><button data-screen="contacts">담당자</button><button data-screen="shared">공유 내용</button><button data-screen="excel">엑셀 가져오기</button></div>
 <div class="heading"><div><div class="eyebrow" id="pageEyebrow">BUSINESS OVERVIEW</div><h1 id="pageHeading">Promotion Overview<span style="color:#b8c2c8">.</span></h1><p id="pageDescription">플랫폼별 프로모션 일정과 운영 현황을 한곳에서 관리하세요.</p></div><div class="actions"><button class="btn" id="goImport">✦  공지 붙여넣기</button><button class="btn dark" id="newEvent">＋  새 프로모션</button></div></div>
-<div class="screen show" id="overview"><div class="notice">2026년 11월·12월·2027년 1월 기준 데이터가 반영되어 있습니다. 현재 수정 내용은 이 브라우저에 저장됩니다.</div><section aria-labelledby="currentHeading" class="current-section">
+<div class="screen show" id="overview"><div class="notice">2026년 11월·12월·2027년 1월 기준 데이터가 반영되어 있습니다. 등록·수정·삭제 내용은 팀 공용 데이터베이스에 저장됩니다.</div><section aria-labelledby="currentHeading" class="current-section">
 <div class="current-head"><div><h2 id="currentHeading">진행 중인 기획전 <span class="current-count" id="currentCount"></span></h2><p>클릭하여 상세 보기 · 마우스를 올리면 메모 미리보기</p></div><button class="btn compact-link" data-navigate="promotions">전체 보기 ↗</button></div>
 <div class="current-cards" id="currentCards"></div>
 </section><div class="layout"><section class="panel calendarbox"><div class="panelheading"><div><h2>Promotion Calendar</h2><div class="minor">플랫폼별 일정 및 할인 행사</div></div><div class="datebar"><div class="calcontrols"><button aria-label="이전 달" class="iconbtn prevmonth">‹</button><button aria-label="다음 달" class="iconbtn nextmonth">›</button></div><span class="monthlabel" data-monthlabel="">DEC 2026</span></div></div><div class="filters" data-filters=""></div><div class="calendarcontent" data-calendar=""></div></section><div class="aside"><div class="panel asidesec"><div class="asideline"><h3>Upcoming deadlines</h3><span class="asidecount" id="deadlineCount"></span></div><div id="deadlineList"></div><button class="sideaction" data-navigate="tasks">전체 업무 보기 ↗</button></div><div class="panel asidesec"><div class="asideline"><h3>Quick actions</h3><span class="asidecount">SHORTCUTS</span></div><div class="quick"><button class="quickbtn" data-navigate="calculator"><span>할인율 · 분담금 계산</span><span>↗</span></button><button class="quickbtn" data-navigate="import"><span>프로모션 공지 자동 정리</span><span>↗</span></button><button class="quickbtn" id="quickNew"><span>신규 행사 등록</span><span>＋</span></button></div><div class="source">행사 데이터를 클릭하면 운영 기간, 할인 조건, 신청 상태 및 메모를 확인할 수 있습니다.</div></div></div></div><section aria-label="기간 중복 기획전 조회" class="overlap-panel"><div class="overlap-head"><div><strong>기간 겹침 확인</strong><span>선택 기간에 진행되는 프로모션을 한 번에 비교</span></div><button class="btn" id="overlapToday">이번 주</button></div><div class="overlap-fields"><label>기획전 시작일<input id="overlapStart" type="date"/></label><label>기획전 마감일<input id="overlapEnd" type="date"/></label><label>플랫폼<select id="overlapPlatform"><option value="ALL">전체 플랫폼</option></select></label><button class="btn dark" id="overlapFind">겹치는 행사 보기</button></div><div aria-live="polite" class="overlap-result" id="overlapResult"></div></section><section class="overview" id="stats"></section>
@@ -311,7 +328,7 @@ window.AIC_CONFIG = {
 <div class="screen" id="calendar"><div class="panel calendarbox"><div class="panelheading"><div><h2>Promotion Calendar</h2><div class="minor">행사명을 클릭해 상세조건 확인</div></div><div class="datebar"><div class="calcontrols"><button class="iconbtn prevmonth">‹</button><button class="iconbtn nextmonth">›</button></div><span class="monthlabel" data-monthlabel="">DEC 2026</span></div></div><div class="filters" data-filters=""></div><div class="calendarcontent" data-calendar=""></div></div></div>
 <div class="screen" id="promotions"><div class="toolbar"><div class="searchbox"><span>⌕</span><input id="promoSearch" placeholder="행사명, 플랫폼, 쿠폰 검색"/></div><div class="statusfilter"><select id="promoPlatform"><option value="ALL">전체 플랫폼</option><option value="29CM">29CM</option><option value="MUSINSA">무신사</option><option value="GLOBAL">무신사 글로벌</option><option value="WCONCEPT">W컨셉</option><option value="EQL">EQL</option></select><select id="promoStatus" hidden><option value="ALL">전체</option></select></div></div><div class="panel tablewrap"><table class="table"><thead><tr><th>PLATFORM</th><th>프로모션</th><th>운영 기간</th><th>상품 할인</th><th>쿠폰</th><th>구분</th></tr></thead><tbody id="promoRows"></tbody></table></div></div>
 <div class="screen" id="calculator"><div class="notice">할인 계산은 상품 할인 후 쿠폰이 순차 적용되는 예시입니다. 수수료·세금·실제 쿠폰 정산 기준은 플랫폼별 약정에 따라 달라질 수 있습니다.</div><div class="calcpage"><div class="panel calcform"><div class="smallcaps" style="margin-bottom:20px">DISCOUNT SETTINGS</div><div class="formrow one"><div><div class="fieldlabel">정상 판매가 (원)</div><input class="field" id="calcPrice" min="0" type="number" value="39000"/></div></div><div class="formrow"><div><div class="fieldlabel">상품 할인율 (%)</div><input class="field" id="calcDiscount" max="100" min="0" type="number" value="15"/></div><div><div class="fieldlabel">쿠폰 할인율 (%)</div><input class="field" id="calcCoupon" max="100" min="0" type="number" value="30"/></div></div><div class="formrow"><div><div class="fieldlabel">브랜드 쿠폰 부담 (%)</div><input class="field" id="calcShare" max="100" min="0" type="number" value="60"/></div><div><div class="fieldlabel">상품 원가 (원) · 선택</div><input class="field" id="calcCost" min="0" placeholder="원가 입력" type="number"/></div></div><div class="hint">최종 할인율은 단순 합산하지 않습니다. 브랜드 부담금은 쿠폰 할인액 × 브랜드 분담률로 계산합니다. 배송비, 수수료, 부가세, 정산 보전금은 포함되지 않았습니다.</div><div style="margin-top:23px"><button class="btn" id="calcExample">29CM 주말특가 예시 불러오기 ↗</button></div></div><div class="resultpanel"><div class="title">CUSTOMER PRICE</div><div class="big" id="calcFinal">23,205원</div><div class="subtitle">최종 고객 결제 예상 금액</div><div class="resultlines"><div class="resultline"><span>최종 체감 할인율</span><strong id="calcEffective">40.5%</strong></div><div class="resultline"><span>상품 할인 후 판매가</span><strong id="calcAfter">33,150원</strong></div><div class="resultline"><span>전체 쿠폰 할인액</span><strong id="calcAmount">9,945원</strong></div><div class="resultline"><span>브랜드 쿠폰 부담금</span><strong id="calcBrand">5,967원</strong></div><div class="resultline"><span>플랫폼 쿠폰 부담금</span><strong id="calcPlatform">3,978원</strong></div><div class="resultline"><span>수수료 차감 전 브랜드 예상 수취액*</span><strong id="calcReceivable">27,183원</strong></div><div class="resultline" id="profitRow" style="display:none"><span>원가 차감 후 금액*</span><strong id="calcProfit">-</strong></div></div><div class="resnote">* 예시 정산 가정에 따른 참고치이며 확정 정산액이나 실제 이익이 아닙니다. 실제 수익성 분석에는 수수료 기준, 세금, 물류비 및 쿠폰 정산 규정이 필요합니다.</div></div></div></div>
-<div class="screen" id="tasks"><div class="notice">운영 업무와 마감일을 기록할 수 있습니다. 현재 입력 내용은 이 브라우저에 저장됩니다.</div><div class="panel"><div class="panelheading"><div><h2>Operation Checklist</h2><div class="minor">업무 완료 여부를 직접 체크하고 관리하세요.</div></div><button class="btn" id="addTask">＋ 업무 추가</button></div><div class="taskgroup" id="taskRows"></div></div><section class="notification-settings panel"><div class="panelheading"><div><h2>기획전 시작 알림</h2><div class="minor">카카오톡 알림톡 연동 설계 · 운영 환경에서 설정</div></div><span class="tag check">서버 연동 필요</span></div><div class="notification-body"><div class="notification-row"><div><strong>카카오톡 발송</strong><p>기획전 시작 시 카카오톡으로 자동 발송하려면 카카오 비즈메시지 발송 계약, 인증된 발신 프로필, 서버 스케줄러와 발송 API가 필요합니다. 이 HTML 파일만으로는 카카오톡을 발송할 수 없습니다.</p></div><span class="notify-off">미연동</span></div><label class="notification-row"><div><strong>브라우저 알림 (사이트가 열려 있을 때)</strong><p>선택하면 해당 브라우저가 켜져 있는 동안 기획전 시작 알림을 표시합니다. 카카오톡 발송 기능과는 별개입니다.</p></div><input id="browserNotify" type="checkbox"/></label><p class="hint" id="notificationHelp">알림은 기기·브라우저 권한에 따라 달라질 수 있습니다.</p></div></section></div>
+<div class="screen" id="tasks"><div class="notice">운영 업무와 마감일을 기록할 수 있습니다. 입력 내용은 팀 공용 데이터베이스에 저장됩니다.</div><div class="panel"><div class="panelheading"><div><h2>Operation Checklist</h2><div class="minor">업무 완료 여부를 직접 체크하고 관리하세요.</div></div><button class="btn" id="addTask">＋ 업무 추가</button></div><div class="taskgroup" id="taskRows"></div></div><section class="notification-settings panel"><div class="panelheading"><div><h2>기획전 시작 알림</h2><div class="minor">카카오톡 알림톡 연동 설계 · 운영 환경에서 설정</div></div><span class="tag check">서버 연동 필요</span></div><div class="notification-body"><div class="notification-row"><div><strong>카카오톡 발송</strong><p>기획전 시작 시 카카오톡으로 자동 발송하려면 카카오 비즈메시지 발송 계약, 인증된 발신 프로필, 서버 스케줄러와 발송 API가 필요합니다. 이 HTML 파일만으로는 카카오톡을 발송할 수 없습니다.</p></div><span class="notify-off">미연동</span></div><label class="notification-row"><div><strong>브라우저 알림 (사이트가 열려 있을 때)</strong><p>선택하면 해당 브라우저가 켜져 있는 동안 기획전 시작 알림을 표시합니다. 카카오톡 발송 기능과는 별개입니다.</p></div><input id="browserNotify" type="checkbox"/></label><p class="hint" id="notificationHelp">알림은 기기·브라우저 권한에 따라 달라질 수 있습니다.</p></div></section></div>
 <div class="screen" id="import"><div class="panel"><div class="panelheading"><div><h2>Quick Import</h2><div class="minor">프로모션 공지를 붙여넣어 정보 추출</div></div><span class="tag soon">BETA DEMO</span></div><div class="importbox"><div class="notice" style="margin:0">규칙 기반 추출 미리보기입니다. 복잡한 공지에서는 정보를 잘못 읽을 수 있으므로 등록 전 반드시 검토하세요.</div><div class="fieldlabel">프로모션 공지 붙여넣기</div><textarea class="field" id="importText" placeholder="예시: 29CM 주말특가 15% 할인 + 30% 쿠폰
 12/25(금) 10:00 ~ 12/28(월) 09:59
 파트너사 60% : 29CM 40%"></textarea><div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" id="importExample">예시 불러오기</button><button class="btn dark" id="analyzeImport">✦  공지 분석하기</button></div><div class="review-note">분석 결과 → <b>수정 가능한 등록 화면</b> → 최종 저장 순서로 진행됩니다. 분석만으로는 등록되지 않습니다.</div><div class="importresults" id="importResults"></div></div></div></div>
