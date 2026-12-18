@@ -168,6 +168,7 @@ window.AIC_CONFIG = {
 (function(){
   'use strict';
   var API=(window.AIC_CONFIG&&window.AIC_CONFIG.API_URL||'').trim();
+  var GAS=(typeof google!=='undefined'&&google.script&&google.script.run)?google.script.run:null;
   // 기기마다 따로 두는 설정(시트에 올리지 않음)
   var LOCAL_ONLY=['aic-browser-alert','aic_promo_sidebar_collapsed_v4','__aic_check__'];
   var CACHE='aic-sheet-cache:';
@@ -178,13 +179,13 @@ window.AIC_CONFIG = {
   var clientId=Math.random().toString(36).slice(2,9);
   var remote={},version='',pending={},timers={},inflight=0,lastError='';
 
-  function isLocal(k){return !API||LOCAL_ONLY.indexOf(k)>=0}
+  function isLocal(k){return (!API&&!GAS)||LOCAL_ONLY.indexOf(k)>=0}
 
   /* ---------- 저장 상태 표시 ---------- */
   function setStatus(){
     var el=document.getElementById('aicSync');if(!el)return;
     el.classList.remove('saving','error','local');
-    if(!API){el.classList.add('local');el.textContent='이 브라우저에만 저장';el.title='구글 시트 주소가 설정되지 않아 이 브라우저에만 저장됩니다.';return}
+    if(!API&&!GAS){el.classList.add('local');el.textContent='이 브라우저에만 저장';el.title='구글 시트 주소가 설정되지 않아 이 브라우저에만 저장됩니다.';return}
     var waiting=Object.keys(pending).length+inflight;
     if(lastError){el.classList.add('error');el.textContent='저장 실패 · 재시도 중';el.title=lastError;return}
     if(waiting){el.classList.add('saving');el.textContent='저장 중…';el.title='구글 시트에 저장하고 있어요.';return}
@@ -195,11 +196,17 @@ window.AIC_CONFIG = {
   function push(key){
     if(!(key in pending))return;
     var value=pending[key];delete pending[key];inflight++;setStatus();
-    fetch(API,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action:'save',key:key,value:value,client:clientId})})
-      .then(function(r){return r.json()})
-      .then(function(j){if(!j||!j.ok)throw new Error(j&&j.error||'저장 응답 오류');version=j.version||version;lastError=''})
-      .catch(function(err){lastError=String(err&&err.message||err);if(!(key in pending)){pending[key]=value}schedule(key,6000)})
-      .then(function(){inflight--;setStatus()});
+    function success(j){
+      if(!j||!j.ok){failure(new Error(j&&j.error||'저장 응답 오류'));return}
+      version=j.version||version;lastError='';inflight--;setStatus();
+    }
+    function failure(err){
+      lastError=String(err&&err.message||err);
+      if(!(key in pending))pending[key]=value;
+      schedule(key,6000);inflight--;setStatus();
+    }
+    if(GAS){GAS.withSuccessHandler(success).withFailureHandler(failure).aicSave(key,value,clientId)}
+    else {fetch(API,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action:'save',key:key,value:value,client:clientId})}).then(function(r){return r.json()}).then(success).catch(failure)}
   }
   function schedule(key,ms){clearTimeout(timers[key]);timers[key]=setTimeout(function(){push(key)},ms)}
 
@@ -213,11 +220,11 @@ window.AIC_CONFIG = {
 
   // 창을 닫기 직전 남은 저장을 전송
   window.addEventListener('pagehide',function(){
-    if(!API)return;Object.keys(pending).forEach(function(k){
+    if(!API||GAS)return;Object.keys(pending).forEach(function(k){
       try{navigator.sendBeacon(API,new Blob([JSON.stringify({action:'save',key:k,value:pending[k],client:clientId})],{type:'text/plain;charset=utf-8'}))}catch(e){}
     });
   });
-  window.addEventListener('beforeunload',function(e){if(API&&(Object.keys(pending).length||inflight)){e.preventDefault();e.returnValue=''}});
+  window.addEventListener('beforeunload',function(e){if((API||GAS)&&(Object.keys(pending).length||inflight)){e.preventDefault();e.returnValue=''}});
 
   /* ---------- 삭제 확인 창 (브라우저 기본 confirm 대신) ---------- */
   window.aicConfirm=function(message,okLabel){
@@ -245,13 +252,15 @@ window.AIC_CONFIG = {
     document.body.appendChild(b);
   }
   function poll(){
-    if(!API||document.hidden)return;
+    if((!API&&!GAS)||document.hidden)return;
     if(Object.keys(pending).length||inflight)return;
-    fetch(API+'?action=version&t='+Date.now()).then(function(r){return r.json()}).then(function(j){
+    function check(j){
       if(!j||!j.ok||!j.version||j.version===version)return;
       if(j.version.split(':')[1]===clientId){version=j.version;return}
       showRemoteBanner();
-    }).catch(function(){});
+    }
+    if(GAS){GAS.withSuccessHandler(check).withFailureHandler(function(){}).aicVersion()}
+    else {fetch(API+'?action=version&t='+Date.now()).then(function(r){return r.json()}).then(check).catch(function(){})}
   }
 
   /* ---------- 시작 ---------- */
@@ -265,17 +274,20 @@ window.AIC_CONFIG = {
   function run(){
     var el=document.getElementById('aicBoot');if(el)el.remove();
     window.__aicMain();setStatus();
-    if(API){setInterval(poll,45000);document.addEventListener('visibilitychange',poll)}
+    if(API||GAS){setInterval(poll,45000);document.addEventListener('visibilitychange',poll)}
   }
   function start(){
-    if(!API){run();return}
-    bootScreen('구글 시트에서 불러오는 중…','잠시만 기다려 주세요.',false);
-    fetch(API+'?action=load&t='+Date.now()).then(function(r){return r.json()}).then(function(j){
-      if(!j||!j.ok)throw new Error(j&&j.error||'응답 오류');
+    if(!API&&!GAS){run();return}
+    bootScreen('구글 시트에서 불러오는 중…','연결된 Google 계정으로 데이터를 확인하고 있어요.',false);
+    function success(j){
+      if(!j||!j.ok){failure(new Error(j&&j.error||'응답 오류'));return}
       remote=j.data||{};version=j.version||'';run();
-    }).catch(function(err){
-      bootScreen('구글 시트에 연결하지 못했어요','인터넷 연결을 확인하고 다시 시도해 주세요. 계속 안 되면 Apps Script 배포 주소와 "모든 사용자" 액세스 설정을 확인해 주세요. ('+(err&&err.message||err)+')',true);
-    });
+    }
+    function failure(err){
+      bootScreen('구글 시트에 연결하지 못했어요','Google 계정에 해당 시트 접근 권한이 있는지 확인해 주세요. ('+(err&&err.message||err)+')',true);
+    }
+    if(GAS){GAS.withSuccessHandler(success).withFailureHandler(failure).aicLoad()}
+    else {fetch(API+'?action=load&t='+Date.now()).then(function(r){return r.json()}).then(success).catch(failure)}
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start);else start();
 })();
