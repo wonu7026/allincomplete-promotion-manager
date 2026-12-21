@@ -1,8 +1,7 @@
 // Shared storage adapter. The original UI is unchanged; only persistence is shared.
 // Access is enforced by Firebase Authentication and Firestore security rules.
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
-import { getAuth, GoogleAuthProvider, signInWithPopup, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
-import { getFirestore, doc, collection, getDocs, runTransaction, onSnapshot, setDoc, serverTimestamp } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
+import { getFirestore, doc, collection, getDocs, runTransaction, onSnapshot, serverTimestamp } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 
 const config = {
   apiKey: "AIzaSyDu2TQdIJGtTNu_F4Ok_CM6pcn9D30mmiw",
@@ -11,16 +10,13 @@ const config = {
   appId: "1:847341354356:web:d7111997635870f8a2c021",
   messagingSenderId: "847341354356"
 };
-const ownerEmail = 'won.u7026@gmail.com';
-const app = initializeApp(config), auth = getAuth(app), db = getFirestore(app);
+const app = initializeApp(config), db = getFirestore(app);
 const workspace = collection(db, 'workspace');
 const known = {};
 const baseline = {};
 const device = crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2);
 let resolveReady, rejectReady, initialized = false;
 const ready = new Promise((resolve, reject) => { resolveReady = resolve; rejectReady = reject; });
-const provider = new GoogleAuthProvider();
-provider.setCustomParameters({ prompt: 'select_account' });
 
 function safeJson(s, fallback) {try{return JSON.parse(s)}catch{return fallback}}
 function parseArray(s) {const p=safeJson(s,[]);return Array.isArray(p)?p:[]}
@@ -45,7 +41,6 @@ function isListKey(key){return ['aic-promotion-demo-v1','aic-promotion-tasks-v1'
 function isOpKey(key){return key==='aic-promotion-operations-v6'}
 
 async function write(key, value) {
-  if(!auth.currentUser)throw new Error('계정에 로그인해야 저장할 수 있습니다.');
   const ref=storageKey(key), next=String(value), base=baseline[key];
   const updated=await runTransaction(db, async tx=>{
     const snap=await tx.get(ref), server=snap.exists()?String(snap.data().value??''):null;
@@ -84,7 +79,7 @@ async function importPriorBrowserRecords(data) {
   });
   data[key]=merged;
 }
-async function initFor(user) {
+async function initFor() {
   if(initialized)return;
   const q=await getDocs(workspace);
   const data={};
@@ -105,25 +100,6 @@ async function initFor(user) {
     });
     if(otherChange && typeof window.aicFirebaseChanged==='function')window.aicFirebaseChanged();
   },err=>{console.error('Firestore realtime listener',err)});
-  if(user.email===ownerEmail)setupMemberControl();
 }
-function setupMemberControl(){
-  if(document.getElementById('aicInviteTeam'))return;
-  const el=document.createElement('button');
-  el.id='aicInviteTeam';el.textContent='팀원 초대';
-  Object.assign(el.style,{position:'fixed',bottom:'15px',left:'15px',zIndex:'9000',background:'#273138',color:'#fff',border:'0',borderRadius:'7px',padding:'8px 10px',fontSize:'11px',cursor:'pointer'});
-  el.onclick=async()=>{
-    const addr=prompt('초대할 팀원의 Google 계정 이메일을 입력하세요.\n초대된 팀원만 공용 데이터를 볼 수 있습니다.');
-    if(!addr)return;
-    const email=addr.trim().toLowerCase();
-    if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)){alert('이메일 형식을 확인해 주세요.');return}
-    try{await setDoc(doc(db,'teamMembers',email),{email,addedAt:serverTimestamp()});alert(email+' 계정에 데이터 접근 권한을 부여했습니다.\n팀원에게 이 사이트 링크를 공유하세요.')}
-    catch(err){alert('초대 실패: '+(err.message||err))}
-  };
-  document.body.appendChild(el);
-}
-window.AIC_FIREBASE={ready,save:write,signIn:()=>signInWithPopup(auth,provider),currentUser:()=>auth.currentUser};
-onAuthStateChanged(auth,user=>{
-  if(!user){if(typeof window.aicFirebaseNeedsLogin==='function')window.aicFirebaseNeedsLogin();return}
-  initFor(user).catch(err=>rejectReady(err));
-},err=>rejectReady(err));
+window.AIC_FIREBASE={ready,save:write};
+initFor().catch(err=>rejectReady(err));
