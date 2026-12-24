@@ -154,7 +154,7 @@ window.AIC_CONFIG = {
 </script>
 <style>
 /* 예전 스냅샷 안내는 더 이상 해당되지 않음 */
-.sheet-import-info{display:none!important}#excel .import-panel{display:none!important}#excel #removeBookButton{display:none!important}
+.sheet-import-info{display:none!important}.shipping-audit{min-width:155px;font-size:10px;line-height:1.7;color:#82909a;white-space:nowrap}.shipping-audit strong{color:#4a5660;font-weight:500;margin-left:4px}#excel .import-panel{display:none!important}#excel #removeBookButton{display:none!important}
 #aicBoot{position:fixed;inset:0;z-index:99999;background:#f7f8fa;display:flex;align-items:center;justify-content:center;font-family:Arial,'Noto Sans KR',sans-serif;color:#28333a}
 #aicBoot .box{background:#fff;border:1px solid #e3e8eb;border-radius:12px;padding:28px 30px;max-width:420px;text-align:center;box-shadow:0 12px 40px rgba(22,30,39,.08)}
 #aicBoot h2{font-size:15px;margin:0 0 8px}#aicBoot p{font-size:12px;color:#7e8790;line-height:1.7;margin:0}
@@ -601,6 +601,7 @@ ops.samples.forEach(normalizeSample);
 if(JSON.stringify(ops)!==__opsBefore){try{storage.setItem(OPS_KEY,JSON.stringify(ops))}catch(e){console.warn(e)}}
 
 function saveOps(){try{storage.setItem(OPS_KEY,JSON.stringify(ops))}catch(e){alert('브라우저 저장 공간을 확인해주세요.')}}
+function shippingAuditTime(value){if(!value)return '기록 없음';const d=new Date(value);if(Number.isNaN(d.getTime()))return '기록 없음';return new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(d).replace(/\. /g,'.').replace(/\.$/,'')}
 function renderShippingGrid(data, holder, query){
  const active=data.filter(r=>r.state!=='예약배송 해제완료');
  const completed=data.filter(r=>r.state==='예약배송 해제완료');
@@ -608,11 +609,11 @@ function renderShippingGrid(data, holder, query){
  const list=active.concat(completed);
  const tally=`<div class="shipping-grid-counts"><span>전체 <strong>${data.length}</strong></span><span>설정완료 <strong>${active.length}</strong></span><span>해제완료 <strong>${completed.length}</strong></span></div>`;
  if(!list.length){holder.innerHTML=tally+`<div class="ops-empty">${query?'검색 결과가 없습니다.':'등록된 예약배송 항목이 없습니다.'}</div>`;return;}
- holder.innerHTML=tally+`<div class="shipping-grid-wrap"><table class="shipping-grid"><colgroup><col style="width:25%"><col style="width:14%"><col style="width:13%"><col style="width:23%"><col style="width:10%"><col style="width:9%"><col style="width:6%"></colgroup><thead><tr><th>상품명</th><th>옵션</th><th>예약배송일</th><th>비고</th><th>담당자</th><th>해제</th><th>관리</th></tr></thead><tbody>${list.map(r=>{
+ holder.innerHTML=tally+`<div class="shipping-grid-wrap"><table class="shipping-grid"><colgroup><col style="width:23%"><col style="width:12%"><col style="width:11%"><col style="width:20%"><col style="width:9%"><col style="width:8%"><col style="width:6%"><col style="width:11%"></colgroup><thead><tr><th>상품명</th><th>옵션</th><th>예약배송일</th><th>비고</th><th>담당자</th><th>해제</th><th>관리</th><th>등록·수정 시각</th></tr></thead><tbody>${list.map(r=>{
  const released=r.state==='예약배송 해제완료';
  const date=r.plannedDate||r.shipDate||'';
  const note=r.notes||'';
- return `<tr class="${released?'shipping-released':''}"><td><div class="shipping-product">${esc(r.product||'상품명 없음')}</div>${r.source?`<div class="shipping-muted">구글시트 · ${esc(r.sourceRow||'')}행</div>`:''}</td><td class="shipping-option">${esc(r.option||'—')}</td><td>${esc(date||'—')}</td><td>${note?`<div class="shipping-note" title="${esc(note)}">${esc(note)}</div>${note.length>65||note.includes('\n')?`<details class="shipping-note-details"><summary>전체 메모</summary><div class="shipping-note-full">${esc(note)}</div></details>`:''}`:'<span class="shipping-muted">—</span>'}</td><td class="shipping-owner">${esc(r.owner||'미지정')}</td><td><label class="shipping-done-control" title="체크하면 예약배송 해제완료로 변경되어 맨 아래로 이동합니다"><input type="checkbox" data-shipping-release="${esc(r.id)}" ${released?'checked':''}><span class="shipping-status-label">${released?'해제완료':'설정완료'}</span></label></td><td><div class="shipping-row-actions"><button class="btn" type="button" data-edit-record="shipping" data-record-id="${esc(r.id)}">수정</button></div></td></tr>`;
+ return `<tr class="${released?'shipping-released':''}"><td><div class="shipping-product">${esc(r.product||'상품명 없음')}</div>${r.source?`<div class="shipping-muted">구글시트 · ${esc(r.sourceRow||'')}행</div>`:''}</td><td class="shipping-option">${esc(r.option||'—')}</td><td>${esc(date||'—')}</td><td>${note?`<div class="shipping-note" title="${esc(note)}">${esc(note)}</div>${note.length>65||note.includes('\n')?`<details class="shipping-note-details"><summary>전체 메모</summary><div class="shipping-note-full">${esc(note)}</div></details>`:''}`:'<span class="shipping-muted">—</span>'}</td><td class="shipping-owner">${esc(r.owner||'미지정')}</td><td><label class="shipping-done-control" title="체크하면 예약배송 해제완료로 변경되어 맨 아래로 이동합니다"><input type="checkbox" data-shipping-release="${esc(r.id)}" ${released?'checked':''}><span class="shipping-status-label">${released?'해제완료':'설정완료'}</span></label></td><td><div class="shipping-row-actions"><button class="btn" type="button" data-edit-record="shipping" data-record-id="${esc(r.id)}">수정</button></div></td><td class="shipping-audit"><div>등록 <strong>${esc(shippingAuditTime(r.createdAt))}</strong></div><div>수정 <strong>${esc(shippingAuditTime(r.updatedAt))}</strong></div></td></tr>`;
  }).join('')}</tbody></table><div class="shipping-grid-footer">해제 체크 → 행 음영 처리 및 목록 하단으로 이동 · 수정 버튼에서 비고와 담당자 변경 가능</div></div>`;
 }
 function renderStockoutGrid(data,holder,query){
@@ -692,6 +693,7 @@ $('opsForm').addEventListener('submit',e=>{
  for(const [key,label,type] of OPS_SCHEMA[kind])data[key]=String(form.get(key)||'').trim();
  if(kind==='stockout'){data.platforms=[...$('opsFormFields').querySelectorAll('input[name="stockoutPlatforms"]:checked')].map(x=>x.value);data.platform=data.platforms[0]||'';if(!id)data.state='품절';}
  const important=kind==='contacts'?'person':kind==='shared'?'title':'product';if(!data[important]){$('opsFormError').textContent='필수 입력 항목을 확인해 주세요.';return}
+ if(kind==='shipping'){const now=new Date().toISOString();if(!id)data.createdAt=now;data.updatedAt=now;}
  const i=ops[kind].findIndex(x=>x.id===id);if(i<0)ops[kind].unshift(data);else ops[kind][i]=data;
  saveOps();closeDialog('opsModal');renderOps();
 });
@@ -704,7 +706,7 @@ document.body.addEventListener('change',ev=>{
 document.body.addEventListener('change',ev=>{
  const box=ev.target.closest('[data-shipping-release]');if(!box)return;
  const record=ops.shipping.find(r=>r.id===box.dataset.shippingRelease);if(!record)return;
- record.state=box.checked?'예약배송 해제완료':'예약배송 설정완료';saveOps();renderOps();
+ record.state=box.checked?'예약배송 해제완료':'예약배송 설정완료';record.updatedAt=new Date().toISOString();saveOps();renderOps();
 });
 document.body.addEventListener('click',ev=>{
  const close=ev.target.closest('[data-close-dialog]');if(close){closeDialog(close.dataset.closeDialog);return}
