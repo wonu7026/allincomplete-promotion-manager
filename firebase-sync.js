@@ -37,11 +37,26 @@ function mergeOperation(base, changed, current){
   return res;
 }
 function storageKey(key){return doc(db,'workspace',encodeURIComponent(key))}
-function isListKey(key){return ['aic-promotion-demo-v1','aic-promotion-tasks-v1'].includes(key)}
+const LIVE_KEY='aic-promotion-comments-v1';
+const writing={};
+function isListKey(key){return ['aic-promotion-demo-v1','aic-promotion-tasks-v1',LIVE_KEY].includes(key)}
+// Hands a newer value to the open page. False means the page still has unsaved edits of its own.
+function pushLive(key,value){return typeof window.aicLiveUpdate==='function'&&window.aicLiveUpdate(key,value)}
 function isOpKey(key){return key==='aic-promotion-operations-v6'}
 
-async function write(key, value) {
-  const ref=storageKey(key), next=String(value), base=baseline[key];
+// Comment saves run one at a time, so an older save can never land on top of a newer one.
+let chain=Promise.resolve();
+const missed={};
+function write(key,value){
+  if(key!==LIVE_KEY)return writeNow(key,value);
+  writing[key]=(writing[key]||0)+1;
+  const run=chain.then(()=>writeNow(key,value)).finally(()=>{writing[key]--;if(!writing[key])missed[key]=[]});
+  chain=run.catch(()=>{});
+  return run;
+}
+async function writeNow(key, value) {
+  const live=key===LIVE_KEY;
+  const ref=storageKey(key), next=String(value), base=live?(baseline[key]??'[]'):baseline[key];
   const updated=await runTransaction(db, async tx=>{
     const snap=await tx.get(ref), server=snap.exists()?String(snap.data().value??''):null;
     let result=next;
@@ -53,7 +68,11 @@ async function write(key, value) {
     tx.set(ref,{value:result,client:device,updatedAt:serverTimestamp()});
     return result;
   });
-  baseline[key]=updated;known[key]=updated;
+  // A colleague's save may have arrived right after ours, before this line ran.
+  const seen=missed[key]||[], latest=live&&seen.includes(updated)?seen[seen.length-1]:updated;
+  known[key]=latest;
+  // The baseline must be what this page actually shows, or the next save would drop other people's items.
+  baseline[key]=!live||(writing[key]===1&&pushLive(key,latest))?latest:next;
   return {ok:true,version:Date.now()+':'+device};
 }
 async function importPriorBrowserRecords(data) {
@@ -94,6 +113,13 @@ async function initFor() {
       if(change.type==='removed')return;
       const name=decodeURIComponent(change.doc.id), d=change.doc.data();
       const value=String(d.value??'');
+      if(name===LIVE_KEY){
+        if(change.doc.metadata.hasPendingWrites)return;
+        if(writing[name]){(missed[name]=missed[name]||[]).push(value);return}
+        known[name]=value;
+        if(baseline[name]!==value&&pushLive(name,value))baseline[name]=value;
+        return;
+      }
       if(!(name in known)){known[name]=value;baseline[name]=value;return}
       if(known[name]!==value && d.client!==device && !change.doc.metadata.hasPendingWrites)otherChange=true;
       known[name]=value;
