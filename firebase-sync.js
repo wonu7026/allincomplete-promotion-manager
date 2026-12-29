@@ -37,9 +37,9 @@ function mergeOperation(base, changed, current){
   return res;
 }
 function storageKey(key){return doc(db,'workspace',encodeURIComponent(key))}
-const LIVE_KEY='aic-promotion-comments-v1';
+const LIVE_KEYS=['aic-promotion-comments-v1','aic-team-members-v1'];
 const writing={};
-function isListKey(key){return ['aic-promotion-demo-v1','aic-promotion-tasks-v1',LIVE_KEY].includes(key)}
+function isListKey(key){return ['aic-promotion-demo-v1','aic-promotion-tasks-v1',...LIVE_KEYS].includes(key)}
 // Hands a newer value to the open page. False means the page still has unsaved edits of its own.
 function pushLive(key,value){return typeof window.aicLiveUpdate==='function'&&window.aicLiveUpdate(key,value)}
 function isOpKey(key){return key==='aic-promotion-operations-v6'}
@@ -48,14 +48,14 @@ function isOpKey(key){return key==='aic-promotion-operations-v6'}
 let chain=Promise.resolve();
 const missed={};
 function write(key,value){
-  if(key!==LIVE_KEY)return writeNow(key,value);
+  if(!LIVE_KEYS.includes(key))return writeNow(key,value);
   writing[key]=(writing[key]||0)+1;
   const run=chain.then(()=>writeNow(key,value)).finally(()=>{writing[key]--;if(!writing[key])missed[key]=[]});
   chain=run.catch(()=>{});
   return run;
 }
 async function writeNow(key, value) {
-  const live=key===LIVE_KEY;
+  const live=LIVE_KEYS.includes(key);
   const ref=storageKey(key), next=String(value), base=live?(baseline[key]??'[]'):baseline[key];
   const updated=await runTransaction(db, async tx=>{
     const snap=await tx.get(ref), server=snap.exists()?String(snap.data().value??''):null;
@@ -113,7 +113,7 @@ async function initFor() {
       if(change.type==='removed')return;
       const name=decodeURIComponent(change.doc.id), d=change.doc.data();
       const value=String(d.value??'');
-      if(name===LIVE_KEY){
+      if(LIVE_KEYS.includes(name)){
         if(change.doc.metadata.hasPendingWrites)return;
         if(writing[name]){(missed[name]=missed[name]||[]).push(value);return}
         known[name]=value;
